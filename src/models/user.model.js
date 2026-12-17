@@ -26,14 +26,24 @@ const userSchema = new mongoose.Schema(
       sparse: true,
     },
 
-    refreshTokenHash: {
+    avatar: {
+      type: String,
+      default: null,
+    },
+
+    role: {
+      type: String,
+      enum: ["admin", "member"],
+      default: "member",
+    },
+
+    refreshToken: {
       type: String,
       select: false,
+      default: null,
     },
   },
-  {
-    timestamps: true,
-  },
+  { timestamps: true },
 );
 
 module.exports = mongoose.model("User", userSchema);

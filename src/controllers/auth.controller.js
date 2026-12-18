@@ -1,61 +1,60 @@
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
-const { OAuth2Client } = require("google-auth-library");
 
 const User = require("../models/user.model");
 const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
+const { redirectToGoogle, getGoogleUser } = require("../utils/googleOAuth");
 
-const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+const {
+  generateAccessToken,
+  generateRefreshToken,
+  verifyRefreshToken,
+} = require("../utils/token");
 
-// Token helpers
-const generateAccessToken = (userId) =>
-  jwt.sign({ userId }, process.env.ACCESS_TOKEN_SECRET, {
-    expiresIn: process.env.ACCESS_TOKEN_EXPIRES || "15m",
-  });
-
-const generateRefreshToken = (userId) =>
-  jwt.sign({ userId }, process.env.REFRESH_TOKEN_SECRET, {
-    expiresIn: process.env.REFRESH_TOKEN_EXPIRES || "7d",
-  });
-
-const hashToken = (token) =>
-  crypto.createHash("sha256").update(token).digest("hex");
-
-// Cookie helpers
+// Cookie settings
 const cookieOptions = {
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
   sameSite: "lax",
 };
 
-const sendAuthResponse = (res, user, statusCode = 200) => {
+// Convert refresh token into a hash
+const hashToken = (token) =>
+  crypto.createHash("sha256").update(token).digest("hex");
+
+// Generate tokens and save refresh token in database
+const sendTokens = async (user, res) => {
   const accessToken = generateAccessToken(user._id);
   const refreshToken = generateRefreshToken(user._id);
 
-  // Store only the hashed refresh token
-  user.refreshTokenHash = hashToken(refreshToken);
+  await User.findByIdAndUpdate(user._id, {
+    refreshToken: hashToken(refreshToken),
+  });
 
-  return user.save().then(() => {
-    res.cookie("accessToken", accessToken, {
-      ...cookieOptions,
-      maxAge: 15 * 60 * 1000,
-    });
+  res.cookie("accessToken", accessToken, {
+    ...cookieOptions,
+    maxAge: 15 * 60 * 1000,
+  });
 
-    res.cookie("refreshToken", refreshToken, {
-      ...cookieOptions,
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
+  res.cookie("refreshToken", refreshToken, {
+    ...cookieOptions,
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+};
 
-    res.status(statusCode).json({
-      success: true,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-      },
-    });
+// Send common authentication response
+const sendAuthResponse = async (res, user, statusCode, message) => {
+  await sendTokens(user, res);
+
+  res.status(statusCode).json({
+    success: true,
+    message,
+    user: {
+      id: user._id,
+      name: user.name,
+      email: user.email,
+    },
   });
 };
 
@@ -77,7 +76,7 @@ const register = asyncHandler(async (req, res) => {
     password: hashedPassword,
   });
 
-  await sendAuthResponse(res, user, 201);
+  await sendAuthResponse(res, user, 201, "Registration successful");
 });
 
 // LOGIN
@@ -90,16 +89,16 @@ const login = asyncHandler(async (req, res) => {
     throw new AppError("Invalid email or password", 401);
   }
 
-  const isValid = await bcrypt.compare(password, user.password);
+  const isPasswordValid = await bcrypt.compare(password, user.password);
 
-  if (!isValid) {
+  if (!isPasswordValid) {
     throw new AppError("Invalid email or password", 401);
   }
 
-  await sendAuthResponse(res, user);
+  await sendAuthResponse(res, user, 200, "Login successful");
 });
 
-// REFRESH TOKEN
+// REFRESH ACCESS TOKEN
 const refresh = asyncHandler(async (req, res) => {
   const token = req.cookies.refreshToken;
 
@@ -110,82 +109,110 @@ const refresh = asyncHandler(async (req, res) => {
   let decoded;
 
   try {
-    decoded = jwt.verify(token, process.env.REFRESH_TOKEN_SECRET);
+    decoded = verifyRefreshToken(token);
   } catch {
     throw new AppError("Invalid or expired refresh token", 401);
   }
 
-  const user = await User.findById(decoded.userId).select("+refreshTokenHash");
+  const user = await User.findById(decoded.userId).select("+refreshToken");
 
-  if (!user || user.refreshTokenHash !== hashToken(token)) {
-    throw new AppError("Refresh token is no longer valid", 401);
+  if (!user || !user.refreshToken || hashToken(token) !== user.refreshToken) {
+    throw new AppError("Invalid refresh token", 401);
   }
 
-  await sendAuthResponse(res, user);
+  // Generate a new refresh token
+  await sendTokens(user, res);
+
+  res.status(200).json({
+    success: true,
+    message: "Token refreshed",
+  });
 });
 
 // LOGOUT
 const logout = asyncHandler(async (req, res) => {
-  await User.findByIdAndUpdate(req.user.id, {
-    $unset: { refreshTokenHash: 1 },
-  });
+  if (req.user) {
+    await User.findByIdAndUpdate(req.user._id, {
+      refreshToken: null,
+    });
+  }
 
   res.clearCookie("accessToken", cookieOptions);
   res.clearCookie("refreshToken", cookieOptions);
 
   res.status(200).json({
     success: true,
-    message: "Logged out successfully",
+    message: "Logout successful",
   });
 });
 
-// GOOGLE LOGIN
-const googleLogin = asyncHandler(async (req, res) => {
-  let ticket;
+// GET LOGGED-IN USER
+const getMe = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id);
 
-  try {
-    ticket = await googleClient.verifyIdToken({
-      idToken: req.body.credential,
-      audience: process.env.GOOGLE_CLIENT_ID,
-    });
-  } catch {
-    throw new AppError("Invalid Google credential", 401);
+  if (!user) {
+    throw new AppError("User not found", 404);
   }
 
-  const payload = ticket.getPayload();
-
-  if (!payload?.email || !payload.email_verified) {
-    throw new AppError("Google email is not verified", 401);
-  }
-
-  let user = await User.findOne({
-    $or: [{ googleId: payload.sub }, { email: payload.email.toLowerCase() }],
+  res.status(200).json({
+    success: true,
+    user: {
+      id: user._id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      avatar: user.avatar,
+    },
   });
+});
 
-  if (user && user.googleId !== payload.sub) {
-    throw new AppError(
-      "Email already registered. Login with your existing method.",
-      409,
+// GOOGLE OAUTH 2.0
+
+// GOOGLE AUTH
+
+// STEP 1: Start Google login
+const googleAuth = redirectToGoogle;
+
+// STEP 2: Handle Google callback
+const googleCallback = asyncHandler(async (req, res) => {
+  // Get verified Google user
+  const googleUser = await getGoogleUser(req, res);
+
+  const { googleId, email, name, avatar } = googleUser;
+
+  // Check existing Google account
+  let user = await User.findOne({ googleId });
+
+  if (user) {
+    return sendAuthResponse(res, user, 200, "Google login successful");
+  }
+
+  // Check existing email account
+  user = await User.findOne({ email });
+
+  if (user) {
+    // Link Google to existing account
+    user.googleId = googleId;
+
+    await user.save();
+
+    return sendAuthResponse(
+      res,
+      user,
+      200,
+      "Google account linked successfully",
     );
   }
 
-  if (!user) {
-    user = await User.create({
-      name: payload.name || "User",
-      email: payload.email.toLowerCase(),
-      googleId: payload.sub,
-    });
-  }
-
-  await sendAuthResponse(res, user);
-});
-
-// CURRENT USER
-const getMe = asyncHandler(async (req, res) => {
-  res.status(200).json({
-    success: true,
-    user: req.user,
+  // Register new user
+  user = await User.create({
+    name,
+    email,
+    googleId,
+    avatar,
   });
+
+  return sendAuthResponse(res, user, 201, "Google registration successful");
 });
 
 module.exports = {
@@ -193,6 +220,7 @@ module.exports = {
   login,
   refresh,
   logout,
-  googleLogin,
   getMe,
+  googleAuth,
+  googleCallback,
 };

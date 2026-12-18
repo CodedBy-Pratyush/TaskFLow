@@ -18,3 +18,7 @@ const updateTaskSchema = createTaskSchema
     message: "Provide at least one field to update",
   });
 
+module.exports = {
+  createTaskSchema,
+  updateTaskSchema,
+};

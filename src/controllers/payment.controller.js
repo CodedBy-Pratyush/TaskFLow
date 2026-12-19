@@ -1,7 +1,7 @@
 const Payment = require("../models/payment.model");
 const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
-
+const paymentConfig = require("../config/payment.config");
 const paymentService = require("../services/payment/payment.service");
 
 const { PLAN_PRICES, PAYMENT_CURRENCY } = require("../utils/payment.constants");
@@ -58,7 +58,7 @@ const createOrder = asyncHandler(async (req, res) => {
     plan,
     amount,
     currency: PAYMENT_CURRENCY,
-    gateway: "razorpay",
+   gateway: paymentConfig.gateway,
     idempotencyKey,
     status: "created",
   });

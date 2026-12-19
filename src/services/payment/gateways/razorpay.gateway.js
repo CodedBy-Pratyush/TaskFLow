@@ -24,44 +24,19 @@ const getRazorpayInstance = () => {
   return razorpayInstance;
 };
 
-// Create Razorpay order
 const createOrder = async (orderData) => {
   try {
     const razorpay = getRazorpayInstance();
 
     return await razorpay.orders.create(orderData);
   } catch (error) {
-    throw new AppError(error.message || "Razorpay order creation failed", 502);
-  }
-};
+    if (error instanceof AppError) throw error;
 
-// Fetch Razorpay order
-const fetchOrder = async (orderId) => {
-  try {
-    const razorpay = getRazorpayInstance();
-
-    return await razorpay.orders.fetch(orderId);
-  } catch (error) {
-    throw new AppError(error.message || "Unable to fetch Razorpay order", 502);
-  }
-};
-
-// Fetch Razorpay payment
-const fetchPayment = async (paymentId) => {
-  try {
-    const razorpay = getRazorpayInstance();
-
-    return await razorpay.payments.fetch(paymentId);
-  } catch (error) {
-    throw new AppError(
-      error.message || "Unable to fetch Razorpay payment",
-      502,
-    );
+    throw new AppError("Razorpay order creation failed", 502);
   }
 };
 
 module.exports = {
+  getRazorpayInstance,
   createOrder,
-  fetchOrder,
-  fetchPayment,
 };

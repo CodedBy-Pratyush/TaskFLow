@@ -16,26 +16,19 @@ const getPaymentGateway = () => {
   return gateway;
 };
 
+const initializePaymentGateway = () => {
+  const gateway = getPaymentGateway();
+
+  gateway.getRazorpayInstance();
+};
+
 const createOrder = async (orderData) => {
   const gateway = getPaymentGateway();
 
   return gateway.createOrder(orderData);
 };
 
-const fetchOrder = async (orderId) => {
-  const gateway = getPaymentGateway();
-
-  return gateway.fetchOrder(orderId);
-};
-
-const fetchPayment = async (paymentId) => {
-  const gateway = getPaymentGateway();
-
-  return gateway.fetchPayment(paymentId);
-};
-
 module.exports = {
+  initializePaymentGateway,
   createOrder,
-  fetchOrder,
-  fetchPayment,
 };

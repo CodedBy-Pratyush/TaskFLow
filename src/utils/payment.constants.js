@@ -13,8 +13,16 @@ const PAYMENT_STATUS = {
 
 const PAYMENT_CURRENCY = "INR";
 
+
+
+const PLAN_PRICES = {
+  pro: 49900, // ₹499 in paise
+};
+
 module.exports = {
   PAYMENT_GATEWAYS,
   PAYMENT_STATUS,
   PAYMENT_CURRENCY,
+  PLAN_PRICES,
 };
+
